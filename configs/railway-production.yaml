@@ -1,0 +1,18 @@
+server:
+  # The Go server appends the port. This listener supports IPv4 and IPv6.
+  host: "[::]"
+  port: 8080
+  read_timeout: "30s"
+  write_timeout: "90s"
+
+detector: gliner
+gliner_url: "${GLINER_BASE_URL}"
+
+ollama:
+  timeout: "60s"
+
+vault:
+  db_path: "/app/data/vault.sqlite"
+  key_file: "/app/data/vault.key"
+  default_ttl: "10m"
+  cleanup_interval: "1m"
