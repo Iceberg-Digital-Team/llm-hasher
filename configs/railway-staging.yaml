@@ -4,6 +4,8 @@ server:
   port: 8080
   write_timeout: "90s"
 
+gliner_url: "${GLINER_BASE_URL:-}"
+
 ollama:
   base_url: "${OLLAMA_BASE_URL}"
   model: "${OLLAMA_MODEL:-llama3.2:3b}"
