@@ -20,7 +20,7 @@ FROM gcr.io/distroless/static:nonroot
 WORKDIR /app
 COPY --from=builder /llm-hasher /app/llm-hasher
 COPY --from=builder --chown=65532:65532 /vault /app/data
-COPY configs/config.example.yaml /app/configs/config.yaml
+COPY configs/railway-production.yaml /app/configs/config.yaml
 
 EXPOSE 8080
 ENTRYPOINT ["/app/llm-hasher"]
