@@ -1,0 +1,17 @@
+server:
+  # The v0.2.0 server appends the port to this host.
+  host: "[::]"
+  port: 8080
+  write_timeout: "90s"
+
+ollama:
+  base_url: "${OLLAMA_BASE_URL}"
+  model: "llama3.2:3b"
+  timeout: "60s"
+  num_parallel: 1
+
+vault:
+  # Keep staging mappings on the writable, ephemeral container filesystem.
+  db_path: "/tmp/llm-hasher.sqlite"
+  default_ttl: "10m"
+  cleanup_interval: "1m"

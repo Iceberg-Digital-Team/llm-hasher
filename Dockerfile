@@ -18,6 +18,7 @@ FROM gcr.io/distroless/static:nonroot
 
 WORKDIR /app
 COPY --from=builder /llm-hasher /app/llm-hasher
+COPY configs/railway-staging.yaml /app/configs/config.yaml
 
 EXPOSE 8080
 ENTRYPOINT ["/app/llm-hasher"]
