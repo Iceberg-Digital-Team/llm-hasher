@@ -5,6 +5,7 @@ import re
 import select
 import socket
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,7 +41,7 @@ class DetectionTiming:
     error_type: str | None = None
 
 
-class ClientDisconnectedBeforeInference(Exception):
+class ClientDisconnected(Exception):
     """The detector no longer has a client to return a result to."""
 
 
@@ -58,6 +59,18 @@ class Detector:
 
             enable_onnx_encoder(self.model, model_path, threads)
         self.lock = Lock()
+        # GLiNER2 calls encode_tokens once per minibatch, on the request thread.
+        # Keep the request socket outside the model and release it on every exit.
+        self._client_check = ContextVar("gliner_client_check", default=None)
+        encode_tokens = self.model.encode_tokens
+
+        def encode_if_connected(batch, hidden_states=None):
+            check = self._client_check.get()
+            if check is not None:
+                check()
+            return encode_tokens(batch, hidden_states)
+
+        self.model.encode_tokens = encode_if_connected
 
     def detect_batch(
         self,
@@ -76,6 +89,7 @@ class Detector:
         with self.lock:
             timing.queue_wait_ms = elapsed_ms(queued_at)
             ensure_client_connected()
+            token = self._client_check.set(ensure_client_connected)
             inference_started_at = perf_counter()
             try:
                 results = self.model.batch_extract_entities_long(
@@ -89,6 +103,7 @@ class Detector:
                     include_spans=True,
                 )
             finally:
+                self._client_check.reset(token)
                 timing.inference_ms = elapsed_ms(inference_started_at)
 
         for (index, text), result in zip(documents, results, strict=True):
@@ -166,8 +181,12 @@ class RequestHandler(BaseHTTPRequestHandler):
                 outcome = "success" if status == HTTPStatus.OK else "error"
             finally:
                 self.server.pending.release()
-        except ClientDisconnectedBeforeInference:
-            outcome = "client_disconnected_before_inference"
+        except ClientDisconnected:
+            outcome = (
+                "client_disconnected_before_inference"
+                if timing.inference_ms is None
+                else "client_disconnected_during_inference"
+            )
         except (BrokenPipeError, ConnectionResetError):
             outcome = "client_disconnected"
             raise
@@ -199,11 +218,11 @@ class RequestHandler(BaseHTTPRequestHandler):
         try:
             self.connection.setblocking(False)
             if not self.connection.recv(1, socket.MSG_PEEK):
-                raise ClientDisconnectedBeforeInference
+                raise ClientDisconnected
         except BlockingIOError:
             return
         except ConnectionError:
-            raise ClientDisconnectedBeforeInference from None
+            raise ClientDisconnected from None
         finally:
             self.connection.settimeout(timeout)
 
@@ -238,7 +257,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             entities = self.server.detector.detect_batch(
                 texts, types, threshold, timing, self.ensure_client_connected
             )
-        except ClientDisconnectedBeforeInference:
+        except ClientDisconnected:
             raise
         except Exception as error:
             # Errors can contain input text. Log the exception type only.
