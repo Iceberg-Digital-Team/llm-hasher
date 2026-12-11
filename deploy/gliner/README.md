@@ -60,6 +60,10 @@ detector records if it falls back to individual calls.
 - `outcome=client_disconnected_before_inference` means a queued request had
   already lost its connection when it acquired the model lock. The detector
   skips inference and logs `queue_wait_ms` with a null `inference_ms`.
+- `outcome=client_disconnected_during_inference` means the detector observed a
+  disconnect at an encoder minibatch boundary and stopped processing that request.
+  `inference_ms` includes the work already performed. An encoder call in progress
+  runs to completion before the next disconnect check.
 
 The detector records the document and character counts, timings and statuses.
 It does not include transcript text, prompts, entities or tokens.
