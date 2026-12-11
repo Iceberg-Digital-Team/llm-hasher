@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: deploy/gliner/Dockerfile
+      args:
+        GLINER_ENCODER_BACKEND: "${GLINER_ENCODER_BACKEND:-pytorch}"
     restart: unless-stopped
     environment:
       GLINER_CPU_THREADS: "${GLINER_CPU_THREADS:-4}"

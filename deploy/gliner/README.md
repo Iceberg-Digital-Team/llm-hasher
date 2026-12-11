@@ -24,6 +24,24 @@ hasher if context mappings must survive replacement. The detector image contains
 the pinned model and runs inference offline. The hasher's `/readyz` checks the
 selected detector.
 
+### Optional FP32 ONNX encoder
+
+The detector uses PyTorch by default. To enable ONNX Runtime, set
+`GLINER_ENCODER_BACKEND=onnx` on the **GLiNER2 detector service** and rebuild
+its Docker image. Railway passes the detector service variable to the
+Dockerfile's build argument. If Skipped Builds is enabled, disable it for the
+backend change so Railway builds the ONNX image. At startup, check for
+`encoder_backend=onnx` in the detector log and HTTP 200 from `/readyz`.
+
+The ONNX image exports its graph from the bundled model during the build.
+The encoder runs in FP32 on the ONNX Runtime CPU provider. GLiNER2's span
+heads and decoding continue to use PyTorch FP32. `GLINER_CPU_THREADS`
+applies to both backends.
+
+For Docker Compose, set `GLINER_ENCODER_BACKEND=onnx` in `.env` and run
+`docker compose up -d --build`. To switch back, set the variable to
+`pytorch` and redeploy the detector.
+
 ## Diagnose detector latency
 
 Match the hasher's `request_id` (also returned as `X-Request-ID`) with

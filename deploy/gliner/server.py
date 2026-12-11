@@ -45,12 +45,18 @@ class ClientDisconnectedBeforeInference(Exception):
 
 
 class Detector:
-    def __init__(self, model_path: str, threads: int, batch_size: int):
+    def __init__(self, model_path: str, threads: int, batch_size: int, encoder_backend: str = "pytorch"):
         if batch_size < 1:
             raise ValueError("GLINER_BATCH_SIZE must be a positive integer")
+        if encoder_backend not in ("pytorch", "onnx"):
+            raise ValueError("GLINER_ENCODER_BACKEND must be pytorch or onnx")
         self.batch_size = batch_size
         torch.set_num_threads(threads)
         self.model = AutoExtractor.from_pretrained(model_path, map_location="cpu")
+        if encoder_backend == "onnx":
+            from onnx_encoder import enable_onnx_encoder
+
+            enable_onnx_encoder(self.model, model_path, threads)
         self.lock = Lock()
 
     def detect_batch(
@@ -266,13 +272,19 @@ class DetectorServer(ThreadingHTTPServer):
 if __name__ == "__main__":
     threads = int(os.environ.get("GLINER_CPU_THREADS", "4"))
     batch_size = int(os.environ.get("GLINER_BATCH_SIZE", "4"))
+    encoder_backend = os.environ.get("GLINER_ENCODER_BACKEND", "pytorch")
     detector = Detector(
         model_path=os.environ.get("GLINER_MODEL_DIR", "/opt/gliner-model"),
         threads=threads,
         batch_size=batch_size,
+        encoder_backend=encoder_backend,
     )
     port = int(os.environ.get("PORT", "8090"))
     max_pending = int(os.environ.get("GLINER_MAX_PENDING", "16"))
     with DetectorServer(port, detector, os.environ.get("GLINER_API_TOKEN", ""), max_pending) as server:
-        print(f"GLiNER ready on port {port} (cpu_threads={threads}, batch_size={batch_size})", flush=True)
+        print(
+            f"GLiNER ready on port {port} (cpu_threads={threads}, batch_size={batch_size}, "
+            f"encoder_backend={encoder_backend})",
+            flush=True,
+        )
         server.serve_forever()
