@@ -12,7 +12,17 @@ RUN python -c 'from huggingface_hub import snapshot_download; snapshot_download(
 
 ENV HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1
-COPY deploy/gliner/server.py /app/server.py
+COPY deploy/gliner/server.py deploy/gliner/onnx_encoder.py /app/
+
+ARG GLINER_ENCODER_BACKEND=pytorch
+ENV GLINER_ENCODER_BACKEND=${GLINER_ENCODER_BACKEND}
+RUN case "$GLINER_ENCODER_BACKEND" in \
+        pytorch) ;; \
+        onnx) pip install --no-cache-dir --only-binary=:all: onnx==1.20.1 onnxruntime==1.24.3 \
+            && python /app/onnx_encoder.py /opt/gliner-model ;; \
+        *) printf '%s\n' 'GLINER_ENCODER_BACKEND must be pytorch or onnx' >&2; exit 1 ;; \
+    esac
+
 USER 10001:10001
 EXPOSE 8090
 CMD ["python", "/app/server.py"]
