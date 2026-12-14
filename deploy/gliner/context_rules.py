@@ -4,6 +4,8 @@ import json
 from datetime import date
 import re
 
+from transcript_rules import complete_transcript, parse_turns
+
 
 MONTH = {name.lower(): i for i, name in enumerate(calendar.month_name) if name}
 MONTH.update({name.lower(): i for i, name in enumerate(calendar.month_abbr) if name})
@@ -64,46 +66,18 @@ def response_birth_date(question, answer):
     return match.span("date") if match and valid_birth_date(match["date"]) else None
 
 
-def json_turn_dates(text):
-    """Map unambiguous date answers in the compact transcript back to source offsets."""
-    try:
-        rows = json.loads(text)
-    except (ValueError, RecursionError):
-        return
-    if not isinstance(rows, list):
-        return
-    # Compact JSON is the form supplied by the transcript caller. Comparing every
-    # row also handles escaped quotes, repeated messages and masked phone numbers.
-    position = 1
-    previous = None
-    for index, row in enumerate(rows):
-        if (not isinstance(row, dict) or list(row) != ["i", "speaker", "text"]
-                or type(row["i"]) is not int or row["i"] != index
-                or not isinstance(row["text"], str)
-                or row["speaker"] is not None and not isinstance(row["speaker"], str)):
-            return
-        serialized = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
-        if not text.startswith(serialized, position):
-            return
-        if (previous and previous["speaker"] and row["speaker"]
-                and previous["speaker"].strip().casefold() != row["speaker"].strip().casefold()):
-            answer = row["text"]
-            span = response_birth_date(previous["text"], answer)
-            if span:
-                # The last key is text. Count JSON escapes preceding the answer.
-                start, end = span
-                suffix = json.dumps(answer[start:], ensure_ascii=False)
-                source_start = position + len(serialized) - len(suffix)
-                source_end = source_start + end - start
-                if text[source_start:source_end] == answer[start:end]:
-                    yield source_start, source_end
-        previous = row
-        position += len(serialized) + 1
-
-
-def turn_dates(text):
+def turn_dates(text, turns):
     if text.startswith('[{"i":'):
-        yield from json_turn_dates(text)
+        for previous, current in zip(turns, turns[1:]):
+            if (previous.speaker and current.speaker
+                    and previous.speaker.strip().casefold() != current.speaker.strip().casefold()):
+                span = response_birth_date(previous.text, current.text)
+                if span:
+                    start, end = span
+                    left = current.text_start + len(json.dumps(current.text[:start], ensure_ascii=False)) - 2
+                    right = left + end - start
+                    if text[left:right] == current.text[start:end]:
+                        yield left, right
         return
     previous = None
     position = 0
@@ -119,9 +93,10 @@ def turn_dates(text):
 
 
 def refine_context(text, entities, selected):
+    turns = parse_turns(text)
     if "DATE_OF_BIRTH" in selected:
         spans = [m.span("date") for m in DOB.finditer(text)]
-        spans.extend(turn_dates(text))
+        spans.extend(turn_dates(text, turns))
         for start, end in spans:
             if not valid_birth_date(text[start:end]):
                 continue
@@ -148,4 +123,7 @@ def refine_context(text, entities, selected):
                 entities = [e for e in entities if e not in joined]
                 entities.append({"type":"HOME_ADDRESS", "value":text[start:end], "start":start, "end":end,
                                  "confidence":min(e["confidence"] for e in joined)})
-    return sorted(entities, key=lambda e: (e["start"], -e["end"]))
+    entities.sort(key=lambda e: (e["start"], -e["end"]))
+    if turns:
+        return complete_transcript(text, turns, entities, selected)
+    return entities

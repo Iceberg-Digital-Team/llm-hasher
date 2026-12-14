@@ -7,7 +7,7 @@ against the SHA-256 values in `model.json`. Inference runs offline on the CPU.
 
 ## Railway
 
-Select this branch for `gliner-detector` only. Build from the repository root
+Build `gliner-detector` from the repository root
 with `RAILWAY_DOCKERFILE_PATH=/deploy/gliner/Dockerfile`. Keep the existing
 private service address and matching `GLINER_API_TOKEN`. The image selects
 DistilBERT and accepts the existing detector service settings.
@@ -25,6 +25,11 @@ ready on port 8090` and HTTP 200 on `/readyz`. The detector log field
 To roll back, restore the previous source branch on the same detector service
 and redeploy. The hasher keeps its existing vault and detector URL.
 
+The transcript rules run in the detector. The accompanying phone boundary fix
+is in the Go service. Build the Go service separately with the root Dockerfile
+to preserve the separator between a phone token and a following name or word.
+No model download or configuration change is required for the Go service.
+
 ## Masking behavior
 
 The Go hasher handles structured values first. The detector scores names,
@@ -34,8 +39,21 @@ prediction at each offset and assigns whole-word labels before mapping
 character offsets to UTF-8 bytes. English birth-date cues and adjacent UK
 postcodes help complete partial spans.
 
-Speaker labels may be masked as names. All primary name predictions are kept.
-Review coverage and extra spans on labeled examples separately from request
+For the compact shared transcript used by Zoom Phone and WhatsApp, the
+detector masks speaker labels and uses their names to find additional mentions
+in speech. Go still handles phone numbers and emails first. The detector keeps
+JSON escapes and the blank ranges reserved by Go outside its replacements.
+Exact role labels such as Caller and Agent remain readable for attribution.
+A label that also contains a name is still masked.
+
+The detector indexes selected name, address and identifier predictions once
+per document. It checks repeated phrases in either direction, including
+mentions before the original match. It uses word boundaries and additional
+context for ambiguous single names. No speaker dictionary survives the
+request or crosses between documents in a batch. The rules reuse existing
+predictions and add no second model pass.
+
+Evaluate coverage and extra spans on labeled examples separately from request
 success and latency. The model uses a broad ID category and is trained on
 synthetic data. See the bundled model card for training data attribution and
 language coverage.

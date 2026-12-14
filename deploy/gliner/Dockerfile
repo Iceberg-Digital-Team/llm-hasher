@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir --only-binary=:all: \
 FROM runtime
 ENV DETECTOR_MODEL=distilbert
 COPY --from=weights /download/checkpoint /opt/distilbert
-COPY deploy/gliner/server.py deploy/gliner/distilbert.py deploy/gliner/context_rules.py /app/
+COPY deploy/gliner/server.py deploy/gliner/distilbert.py deploy/gliner/context_rules.py deploy/gliner/transcript_rules.py /app/
 USER 10001:10001
 EXPOSE 8090
 CMD ["python", "/app/server.py"]
