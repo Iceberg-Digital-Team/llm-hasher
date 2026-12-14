@@ -1,46 +1,44 @@
-# Deploy the GLiNER2-PII detector
+# DistilBERT detector trial
 
-GLiNER2-PII is the default contextual detector for new installations. The
-root Docker Compose file includes the detector and llm-hasher. Use separate
-test instances and vaults when comparing GLiNER2 with Ollama.
-
-Set `GLINER_API_TOKEN` on both services to authenticate requests to `/detect`.
-Use a different token for the hasher's `LLM_HASHER_API_TOKEN`.
-`GLINER_MAX_PENDING` bounds concurrent detection requests, including those
-waiting for inference. It defaults to 16. When full, `/detect` responds with 503.
+This branch builds the private detector service with the
+[pii-distilbert-v5 INT8 model](https://huggingface.co/ChadTollison/pii-distilbert-v5/tree/65dff25ab51fd09349796ef93223d0f88e9a8951).
+The Docker build verifies the model, tokenizer, configuration, and model card
+against the SHA-256 values in `model.json`. Inference runs offline on the CPU.
 
 ## Railway
 
-In the same Railway environment, create two private services from this repository.
-Use the repository root as the build context for both.
+Select this branch for `gliner-detector` only. Build from the repository root
+with `RAILWAY_DOCKERFILE_PATH=/deploy/gliner/Dockerfile`. Keep the existing
+private service address and matching `GLINER_API_TOKEN`. The image selects
+DistilBERT and accepts the existing detector service settings.
 
-| Service | Variables | Health check |
-| --- | --- | --- |
-| `gliner-detector` | `RAILWAY_DOCKERFILE_PATH=/deploy/gliner/Dockerfile`, `PORT=8090`, `GLINER_CPU_THREADS=8`, `GLINER_BATCH_SIZE=8` | `/readyz` |
-| `llm-hasher-gliner` | `PORT=8080`, `GLINER_BASE_URL=http://${{gliner-detector.RAILWAY_PRIVATE_DOMAIN}}:8090`, `VAULT_KEY` | `/healthz` |
+| Setting | Trial value |
+| --- | --- |
+| `PORT` | `8090` |
+| `GLINER_CPU_THREADS` | `8` |
+| `GLINER_BATCH_SIZE` | `8` |
+| Health check | `/readyz` |
 
-Generate a separate vault key with `openssl rand -hex 32`. The detector needs no volume. Attach a persistent volume at `/app/data` on the
-hasher if context mappings must survive replacement. The detector image contains
-the pinned model and runs inference offline. The hasher's `/readyz` checks the
-selected detector.
+The new process loads the model before listening. Verify `distilbert-v5-int8
+ready on port 8090` and HTTP 200 on `/readyz`. The detector log field
+`model=distilbert-v5-int8` distinguishes these requests from earlier runs.
+To roll back, restore the previous source branch on the same detector service
+and redeploy. The hasher keeps its existing vault and detector URL.
 
-### Optional FP32 ONNX encoder
+## Masking behavior
 
-The detector uses PyTorch by default. To enable ONNX Runtime, set
-`GLINER_ENCODER_BACKEND=onnx` on the **GLiNER2 detector service** and rebuild
-its Docker image. Railway passes the detector service variable to the
-Dockerfile's build argument. If Skipped Builds is enabled, disable it for the
-backend change so Railway builds the ONNX image. At startup, check for
-`encoder_backend=onnx` in the detector log and HTTP 200 from `/readyz`.
+The Go hasher handles structured values first. The detector scores names,
+addresses, dates of birth, passports and national IDs using overlapping
+256-token windows with 64 tokens of overlap. It selects the most central
+prediction at each offset and assigns whole-word labels before mapping
+character offsets to UTF-8 bytes. English birth-date cues and adjacent UK
+postcodes help complete partial spans.
 
-The ONNX image exports its graph from the bundled model during the build.
-The encoder runs in FP32 on the ONNX Runtime CPU provider. GLiNER2's span
-heads and decoding continue to use PyTorch FP32. `GLINER_CPU_THREADS`
-applies to both backends.
-
-For Docker Compose, set `GLINER_ENCODER_BACKEND=onnx` in `.env` and run
-`docker compose up -d --build`. To switch back, set the variable to
-`pytorch` and redeploy the detector.
+Speaker labels may be masked as names. All primary name predictions are kept.
+Review coverage and extra spans on labeled examples separately from request
+success and latency. The model uses a broad ID category and is trained on
+synthetic data. See the bundled model card for training data attribution and
+language coverage.
 
 ## Diagnose detector latency
 
@@ -72,11 +70,10 @@ It does not include transcript text, prompts, entities or tokens.
 
 The detector returns UTF-8 byte spans. The Go service validates those spans and
 continues to run the existing regex rules and vault code. The confidence threshold
-starts at the existing 0.7 for comparison. These are scores from different models
-and must be calibrated independently if the PoC proceeds.
+starts at the existing 0.7 for comparison. Compare thresholds separately for each model.
 
 The hasher's `/v1/tokenize/batch` groups contextual detection for up to 16 texts
-in one private `/detect/batch` call. GLiNER2 batches chunks across those texts
+in one private `/detect/batch` call. DistilBERT batches windows across those texts
 and returns one result list per text in input order. The public hasher response
 and per-item vault transactions stay the same. With an older detector that
 returns HTTP 404 for the batch route, the hasher still uses individual `/detect`
@@ -93,20 +90,3 @@ The Go library exposes `hasher.WithGLiNER(baseURL)`. The standalone server accep
 `detector: gliner` and `gliner_url`. The bundled config reads the URL from
 `GLINER_BASE_URL`. Use `detector: ollama` to select Ollama. An unavailable selected detector
 fails tokenization without returning a partially masked response.
-
-## Compare GLiNER batch sizes
-
-Set `GLINER_BATCH_SIZE` on `gliner-detector` and redeploy it for each measurement.
-The default is `4`. The startup log prints the effective batch size and CPU
-thread count. To compare `2`, `4`, and `8`, hold `GLINER_CPU_THREADS` at `8` and
-send the same transcripts to the same hasher. Record tokenization latency and
-compare the original spans and PII types. Token strings vary between contexts.
-
-## Compare with the Ollama baseline
-
-Tunnel to each hasher on a separate localhost port. Send the same labeled
-synthetic transcripts to each. Record the first request separately from repeated
-requests, and compare exact labeled spans, unexpected masks, and strict
-detokenization. Include repeated names, no-PII calls, Unicode names, UK addresses,
-and mentions near chunk boundaries. Retain each response's own context ID when
-testing detokenization.

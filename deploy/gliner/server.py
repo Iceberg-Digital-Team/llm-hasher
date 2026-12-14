@@ -12,9 +12,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import BoundedSemaphore, Lock
 from time import perf_counter
 
-import torch
-from gliner2 import AutoExtractor
-
 
 LABELS = {
     "PERSON_NAME": "full_name",
@@ -46,7 +43,12 @@ class ClientDisconnected(Exception):
 
 
 class Detector:
+    name = "GLiNER"
+
     def __init__(self, model_path: str, threads: int, batch_size: int, encoder_backend: str = "pytorch"):
+        import torch
+        from gliner2 import AutoExtractor
+
         if batch_size < 1:
             raise ValueError("GLINER_BATCH_SIZE must be a positive integer")
         if encoder_backend not in ("pytorch", "onnx"):
@@ -193,6 +195,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         finally:
             print(json.dumps({
                 "message": "gliner_detection",
+                "model": self.server.detector.name,
                 "request_id": request_id if REQUEST_ID_PATTERN.fullmatch(request_id) else None,
                 "route": self.path,
                 "outcome": outcome,
@@ -291,18 +294,24 @@ class DetectorServer(ThreadingHTTPServer):
 if __name__ == "__main__":
     threads = int(os.environ.get("GLINER_CPU_THREADS", "4"))
     batch_size = int(os.environ.get("GLINER_BATCH_SIZE", "4"))
-    encoder_backend = os.environ.get("GLINER_ENCODER_BACKEND", "pytorch")
-    detector = Detector(
-        model_path=os.environ.get("GLINER_MODEL_DIR", "/opt/gliner-model"),
-        threads=threads,
-        batch_size=batch_size,
-        encoder_backend=encoder_backend,
-    )
+    if os.environ.get("DETECTOR_MODEL") == "distilbert":
+        from distilbert import DistilBertDetector
+
+        detector = DistilBertDetector("/opt/distilbert", threads, batch_size)
+        encoder_backend = "onnx-int8"
+    else:
+        encoder_backend = os.environ.get("GLINER_ENCODER_BACKEND", "pytorch")
+        detector = Detector(
+            model_path=os.environ.get("GLINER_MODEL_DIR", "/opt/gliner-model"),
+            threads=threads,
+            batch_size=batch_size,
+            encoder_backend=encoder_backend,
+        )
     port = int(os.environ.get("PORT", "8090"))
     max_pending = int(os.environ.get("GLINER_MAX_PENDING", "16"))
     with DetectorServer(port, detector, os.environ.get("GLINER_API_TOKEN", ""), max_pending) as server:
         print(
-            f"GLiNER ready on port {port} (cpu_threads={threads}, batch_size={batch_size}, "
+            f"{detector.name} ready on port {port} (cpu_threads={threads}, batch_size={batch_size}, "
             f"encoder_backend={encoder_backend})",
             flush=True,
         )
