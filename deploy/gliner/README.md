@@ -99,7 +99,11 @@ in its own ONNX inference group. This preserves the same window boundaries
 and INT8 input as a standalone transcript. The other fields still share an
 inference group. The HTTP response keeps the original document order.
 Roll this change out to all detectors before switching Uzair to combined
-summary and risk batches.
+summary or purpose and risk batches. For a release that also corrects token
+boundaries, update the Go hasher first. The Go service keeps phone separators
+in the input and marks tokens touching adjacent text with `⟦…⟧`. The detector
+continues to return exact source spans in UTF-8 bytes. Keep delimiters out of
+the spans and avoid expanding a match into neighbouring words.
 
 The public hasher response
 and per-item vault transactions stay the same. With an older detector that
