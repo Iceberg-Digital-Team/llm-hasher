@@ -17,20 +17,24 @@ const (
 
 // Config is the top-level application configuration.
 type Config struct {
-	Detector  string        `yaml:"detector"`
-	Server    ServerConfig  `yaml:"server"`
-	Ollama    OllamaConfig  `yaml:"ollama"`
-	GLiNERURL string        `yaml:"gliner_url"`
-	Vault     VaultConfig   `yaml:"vault"`
-	General   GeneralConfig `yaml:"general"`
+	Detector           string        `yaml:"detector"`
+	Server             ServerConfig  `yaml:"server"`
+	Ollama             OllamaConfig  `yaml:"ollama"`
+	GLiNERURL          string        `yaml:"gliner_url"`
+	GLiNERExtraURLs    string        `yaml:"gliner_extra_urls"`
+	GLiNERQueueTimeout time.Duration `yaml:"gliner_queue_timeout"`
+	Vault              VaultConfig   `yaml:"vault"`
+	General            GeneralConfig `yaml:"general"`
 }
 
 type ServerConfig struct {
-	APIToken     string        `yaml:"-"`
-	Host         string        `yaml:"host"`
-	Port         int           `yaml:"port"`
-	ReadTimeout  time.Duration `yaml:"read_timeout"`
-	WriteTimeout time.Duration `yaml:"write_timeout"`
+	APIToken         string        `yaml:"-"`
+	TokenizeCapacity int           `yaml:"tokenize_capacity"`
+	TokenizeTimeout  time.Duration `yaml:"tokenize_timeout"`
+	Host             string        `yaml:"host"`
+	Port             int           `yaml:"port"`
+	ReadTimeout      time.Duration `yaml:"read_timeout"`
+	WriteTimeout     time.Duration `yaml:"write_timeout"`
 }
 
 type OllamaConfig struct {
@@ -104,10 +108,11 @@ func Load(path string) (*Config, error) {
 func defaults() *Config {
 	return &Config{
 		Server: ServerConfig{
-			Host:         "0.0.0.0",
-			Port:         8080,
-			ReadTimeout:  30 * time.Second,
-			WriteTimeout: 60 * time.Second,
+			Host:             "0.0.0.0",
+			Port:             8080,
+			TokenizeCapacity: 4,
+			ReadTimeout:      30 * time.Second,
+			WriteTimeout:     60 * time.Second,
 		},
 		Ollama: OllamaConfig{
 			BaseURL:             "http://localhost:11434",
@@ -148,6 +153,15 @@ func expandEnvVars(s string) string {
 func (c *Config) validate() error {
 	if c.Server.Port <= 0 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be 1–65535")
+	}
+	if c.Server.TokenizeCapacity < 1 || c.Server.TokenizeCapacity > 64 {
+		return fmt.Errorf("server.tokenize_capacity must be 1–64")
+	}
+	if c.Server.TokenizeTimeout < 0 || c.GLiNERQueueTimeout < 0 {
+		return fmt.Errorf("tokenize and queue timeouts must be nonnegative")
+	}
+	if c.Server.TokenizeTimeout > 0 && c.GLiNERQueueTimeout >= c.Server.TokenizeTimeout {
+		return fmt.Errorf("gliner_queue_timeout must leave time for detection")
 	}
 	switch c.Detector {
 	case DetectorGLiNER:

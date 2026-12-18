@@ -40,6 +40,9 @@ var ErrDetection = errors.New("contextual detection failed")
 // ErrDetectorBusy indicates a transient lack of detector capacity.
 var ErrDetectorBusy = detector.ErrBusy
 
+// ErrQueueFull indicates the local detector queue could not admit work in time.
+var ErrQueueFull = detector.ErrQueueFull
+
 // Hasher is the main entry point for PII tokenization.
 type Hasher struct {
 	detector  *detector.Detector
@@ -85,6 +88,16 @@ func New(opts ...Option) (*Hasher, error) {
 		opt(&o)
 	}
 
+	var pool *detector.Pool
+	if o.glinerPoolURLs != nil {
+		var err error
+		pool, err = detector.NewPool(o.glinerPoolURLs, o.glinerQueueTimeout)
+		if err != nil {
+			return nil, err
+		}
+		o.glinerURL = o.glinerPoolURLs[0]
+	}
+
 	v, err := vault.Open(o.vaultDBPath, o.vaultKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("open vault: %w", err)
@@ -98,6 +111,7 @@ func New(opts ...Option) (*Hasher, error) {
 	det := detector.New(detector.Config{
 		OllamaBaseURL:       o.ollamaBaseURL,
 		GLiNERURL:           o.glinerURL,
+		Pool:                pool,
 		GLiNERAPIToken:      o.glinerAPIToken,
 		Model:               o.ollamaModel,
 		ConfidenceThreshold: o.confidenceThreshold,
@@ -150,6 +164,14 @@ func (h *Hasher) TokenizeBatch(ctx context.Context, items []BatchItem) []BatchRe
 	detections, supported := h.detector.DetectGLiNERBatch(ctx, texts)
 	results := make([]BatchResult, len(items))
 	if !supported {
+		if h.opts.glinerPoolURLs != nil {
+			// Old detectors without /detect/batch must not fan out a single
+			// request into up to 16 competing waiters in the same pool.
+			for i, item := range items {
+				results[i].Result, results[i].Err = h.Tokenize(ctx, item.Text, item.ContextID, expiries[i])
+			}
+			return results
+		}
 		var wg sync.WaitGroup
 		for i, item := range items {
 			wg.Add(1)

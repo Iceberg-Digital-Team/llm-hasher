@@ -21,16 +21,25 @@ import (
 
 // Server is the HTTP server.
 type Server struct {
-	httpServer    *http.Server
-	hasher        *hasher.Hasher
-	logger        *slog.Logger
-	maxTTL        time.Duration
-	tokenizeSlots chan struct{}
+	httpServer      *http.Server
+	hasher          *hasher.Hasher
+	logger          *slog.Logger
+	maxTTL          time.Duration
+	tokenizeSlots   chan struct{}
+	tokenizeTimeout time.Duration
 }
 
 // New creates a Server from config and a pre-built Hasher.
 func New(cfg *config.Config, h *hasher.Hasher, logger *slog.Logger) *Server {
-	s := &Server{hasher: h, logger: logger, maxTTL: cfg.Vault.MaxTTL, tokenizeSlots: make(chan struct{}, 4)}
+	capacity := cfg.Server.TokenizeCapacity
+	if capacity == 0 {
+		capacity = 4
+	}
+	s := &Server{
+		hasher: h, logger: logger, maxTTL: cfg.Vault.MaxTTL,
+		tokenizeSlots:   make(chan struct{}, capacity),
+		tokenizeTimeout: cfg.Server.TokenizeTimeout,
+	}
 
 	r := chi.NewRouter()
 	r.Use(requestLogger(logger))
@@ -48,8 +57,8 @@ func New(cfg *config.Config, h *hasher.Hasher, logger *slog.Logger) *Server {
 		if cfg.Server.APIToken != "" {
 			r.Use(requireBearer(cfg.Server.APIToken))
 		}
-		r.Post("/tokenize", s.handleTokenize)
-		r.Post("/tokenize/batch", s.handleTokenizeBatch)
+		r.Post("/tokenize", s.withTokenizeTimeout(s.handleTokenize))
+		r.Post("/tokenize/batch", s.withTokenizeTimeout(s.handleTokenizeBatch))
 		r.Post("/detokenize", s.handleDetokenize)
 		r.Delete("/contexts/{contextID}", s.handleDeleteContext)
 	})
@@ -62,6 +71,24 @@ func New(cfg *config.Config, h *hasher.Hasher, logger *slog.Logger) *Server {
 	}
 
 	return s
+}
+
+func (s *Server) withTokenizeTimeout(next http.HandlerFunc) http.HandlerFunc {
+	if s.tokenizeTimeout == 0 {
+		return next
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), s.tokenizeTimeout)
+		defer cancel()
+		// Canceling the context alone does not interrupt a blocked body read.
+		if deadline, ok := ctx.Deadline(); ok && (s.httpServer.ReadTimeout == 0 || time.Until(deadline) < s.httpServer.ReadTimeout) {
+			controller := http.NewResponseController(w)
+			if controller.SetReadDeadline(deadline) == nil {
+				defer controller.SetReadDeadline(time.Time{})
+			}
+		}
+		next(w, r.WithContext(ctx))
+	}
 }
 
 // Start begins serving on the configured address.

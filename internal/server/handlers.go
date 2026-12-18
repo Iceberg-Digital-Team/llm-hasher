@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/yemrealtanay/llm-hasher/internal/requestid"
 	"github.com/yemrealtanay/llm-hasher/pkg/hasher"
 )
 
@@ -94,7 +95,7 @@ func (s *Server) handleTokenize(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errResponse{Error: err.Error(), Code: "invalid_ttl"})
 		return
 	}
-	if !s.acquireTokenize(w) {
+	if !s.acquireTokenize(w, r) {
 		return
 	}
 	defer func() { <-s.tokenizeSlots }()
@@ -139,7 +140,7 @@ func (s *Server) handleTokenizeBatch(w http.ResponseWriter, r *http.Request) {
 		}
 		items[i] = hasher.BatchItem{Text: item.Text, ContextID: item.ContextID, ExpiresAt: expiry}
 	}
-	if !s.acquireTokenize(w) {
+	if !s.acquireTokenize(w, r) {
 		return
 	}
 	defer func() { <-s.tokenizeSlots }()
@@ -206,11 +207,17 @@ func (s *Server) handleDeleteContext(w http.ResponseWriter, r *http.Request) {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-func (s *Server) acquireTokenize(w http.ResponseWriter) bool {
+func (s *Server) acquireTokenize(w http.ResponseWriter, r *http.Request) bool {
+	if r.Context().Err() != nil {
+		writeOperationError(w, r.Context().Err())
+		return false
+	}
 	select {
 	case s.tokenizeSlots <- struct{}{}:
 		return true
 	default:
+		s.logger.WarnContext(r.Context(), "tokenize_rejected", "code", "service_busy", "reason", "capacity",
+			"request_id", requestid.FromContext(r.Context()), "capacity", cap(s.tokenizeSlots))
 		writeError(w, http.StatusServiceUnavailable, "service_busy", "tokenization capacity reached")
 		return false
 	}
@@ -219,12 +226,16 @@ func (s *Server) acquireTokenize(w http.ResponseWriter) bool {
 func writeOperationError(w http.ResponseWriter, err error) {
 	var timeout net.Error
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "detector_timeout", "tokenization timed out")
 	case errors.Is(err, hasher.ErrContextNotFound):
 		writeError(w, http.StatusNotFound, "context_not_found", "context not found")
+	case errors.Is(err, hasher.ErrQueueFull):
+		writeError(w, http.StatusServiceUnavailable, "service_busy", "tokenization capacity reached")
 	case errors.Is(err, hasher.ErrDetectorBusy):
 		writeError(w, http.StatusServiceUnavailable, "detector_busy", "detector capacity reached")
 	case errors.Is(err, hasher.ErrDetection):
-		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		if errors.As(err, &timeout) && timeout.Timeout() {
 			writeError(w, http.StatusGatewayTimeout, "detector_timeout", "detector timed out")
 			return
 		}
@@ -254,7 +265,10 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		}
 	}
 	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		writeError(w, http.StatusRequestTimeout, "request_timeout", "request body timed out")
+	} else if errors.As(err, &tooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body exceeds 512 KiB")
 	} else {
 		writeError(w, http.StatusBadRequest, "invalid_json", "expected a single JSON request")

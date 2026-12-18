@@ -235,7 +235,7 @@ using `Hasher.DetokenizeStrict` can check `hasher.ErrContextNotFound` with
 
 ### `POST /v1/tokenize/batch`
 
-Tokenize up to 16 texts in one request (processed in parallel). Input validation
+Tokenize up to 16 texts in one request. Supported detectors receive one batch. Input validation
 runs before processing. Each item's vault write is atomic. If detection fails for
 one item, mappings for other successful items may still be stored.
 
@@ -254,6 +254,10 @@ one item, mappings for other successful items may still be stored.
 JSON requests have a 512 KiB limit. Errors include a human-readable `error` and a
 machine-readable `code`. For tokenization, expect HTTP 413 for size limits, 502
 for detector failures, 503 for capacity limits and 504 for detector timeouts.
+
+For a single hasher with multiple private detector services, see the
+[Railway queue and detector rollout guide](docs/railway-detector-pool.md).
+It covers admission limits, cancellation, routing and rollback.
 
 ### `DELETE /v1/contexts/{context_id}`
 

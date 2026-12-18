@@ -5,12 +5,18 @@
 server:
   host: "0.0.0.0"
   port: 8080
+  # Railway uses 8 total single + batch requests and a shared 15s deadline.
+  # tokenize_capacity: 8
+  # tokenize_timeout: "15s"
   read_timeout: "30s"
   write_timeout: "60s"
 
 # ─── Detector settings and optional Ollama model ───────────────────────────
 # Contextual detector. Select "ollama" to use an existing Ollama service.
 detector: "${PII_DETECTOR:-gliner}"
+# Keep the primary URL below. Additional private URLs are comma-separated.
+gliner_extra_urls: "${GLINER_EXTRA_URLS:-}"
+gliner_queue_timeout: "${GLINER_QUEUE_TIMEOUT:-0s}"
 gliner_url: "${GLINER_BASE_URL:-http://localhost:8090}"
 
 ollama:

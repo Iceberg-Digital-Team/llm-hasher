@@ -13,6 +13,8 @@ type Option func(*options)
 type options struct {
 	ollamaBaseURL       string
 	glinerURL           string
+	glinerPoolURLs      []string
+	glinerQueueTimeout  time.Duration
 	glinerAPIToken      string
 	ollamaModel         string
 	ollamaTimeout       time.Duration
@@ -43,6 +45,7 @@ func defaultOptions() options {
 // WithOllama selects Ollama and sets its base URL and model.
 func WithOllama(baseURL, model string) Option {
 	return func(o *options) {
+		o.glinerPoolURLs = nil
 		o.glinerURL = ""
 		o.ollamaBaseURL = baseURL
 		o.ollamaModel = model
@@ -51,7 +54,20 @@ func WithOllama(baseURL, model string) Option {
 
 // WithGLiNER selects a private GLiNER service for contextual PII detection.
 func WithGLiNER(baseURL string) Option {
-	return func(o *options) { o.glinerURL = baseURL }
+	return func(o *options) {
+		o.glinerPoolURLs = nil
+		o.glinerURL = baseURL
+	}
+}
+
+// WithGLiNERPool routes each detection to the next free private endpoint.
+// One endpoint retains four concurrent calls. With multiple endpoints each
+// has one in-flight call. A zero wait rejects excess work immediately.
+func WithGLiNERPool(urls []string, wait time.Duration) Option {
+	return func(o *options) {
+		o.glinerPoolURLs = append([]string{}, urls...)
+		o.glinerQueueTimeout = wait
+	}
 }
 
 // WithGLiNERAPIToken sets the optional bearer token for GLiNER detection requests.
