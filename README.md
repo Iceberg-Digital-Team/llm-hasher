@@ -166,6 +166,16 @@ or point the config at a privately hosted detector.
 
 Detect and replace PII in text with vault-backed tokens.
 
+Phone matches leave trailing separators in the source. In both tokenize routes,
+a token touching another word, an escaped JSON newline or a hyphenated suffix
+can appear as `⟦PERSON_NAME_zoomca_4f8a2b10⟧` in `tokenized_text`. The
+`entities[].token` value remains the bare identifier. Pass the masked text
+through unchanged. Both restore modes remove one surrounding pair when they
+restore the identifier. A literal pair around a source value is preserved
+by adding a second pair during masking. Standalone bare tokens still work.
+Strict restore leaves malformed and unknown candidates unresolved. Existing
+contexts are not rewritten. Re-tokenize an old source to obtain the new boundaries.
+
 **Request:**
 ```json
 {

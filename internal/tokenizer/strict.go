@@ -52,18 +52,25 @@ func (t *Tokenizer) DetokenizeStrict(ctx context.Context, text, contextID string
 			continue
 		}
 
-		output.WriteString(text[last:start])
-		last = end
 		if tokenPayloadPattern.MatchString(payload) {
 			if value, found := values[strings.ToLower(token)]; found {
+				// Consume a pair only around a complete, known token. Unknown or
+				// malformed candidates retain their full source spelling.
+				if strings.HasSuffix(text[last:start], tokenOpen) && strings.HasPrefix(text[end:], tokenClose) {
+					start -= len(tokenOpen)
+					end += len(tokenClose)
+				}
+				output.WriteString(text[last:start])
 				output.WriteString(value)
+				last = end
 				continue
 			}
 			warnings = appendTokenWarning(warnings, seen, token, "token_not_in_vault")
 		} else {
 			warnings = appendTokenWarning(warnings, seen, token, "malformed_token")
 		}
-		output.WriteString(token)
+		output.WriteString(text[last:end])
+		last = end
 	}
 
 	output.WriteString(text[last:])
