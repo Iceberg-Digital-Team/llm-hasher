@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yemrealtanay/llm-hasher/internal/detector"
 	"github.com/yemrealtanay/llm-hasher/internal/vault"
@@ -40,6 +42,33 @@ type TokenizedEntity struct {
 	Token         string
 	PIIType       detector.PIIType
 	OriginalValue string
+}
+
+// These delimiters are presentation only. The vault and entities list keep
+// the bare token so a model can also quote it on its own.
+const (
+	tokenOpen  = "⟦"
+	tokenClose = "⟧"
+)
+
+func guarded(token string) string {
+	return tokenOpen + token + tokenClose
+}
+
+func wordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || r == '_'
+}
+
+func renderToken(before, token, after string) string {
+	left, _ := utf8.DecodeLastRuneInString(before)
+	right, _ := utf8.DecodeRuneInString(after)
+	// Guard touching words, escaped JSON line breaks and hyphenated suffixes.
+	// Double a literal pair around a value so exactly one pair can be removed.
+	if wordRune(left) || wordRune(right) || right == '-' ||
+		(strings.HasSuffix(before, tokenOpen) && strings.HasPrefix(after, tokenClose)) {
+		return guarded(token)
+	}
+	return token
 }
 
 // Tokenize replaces all detected PII entities in result.Text with vault tokens.
@@ -76,7 +105,8 @@ func (t *Tokenizer) Tokenize(ctx context.Context, result detector.DetectionResul
 			}
 
 			// Replace spans from right to left so the remaining offsets stay valid.
-			text = text[:entity.Start] + token + text[entity.End:]
+			before, after := text[:entity.Start], text[entity.End:]
+			text = before + renderToken(before, token, after) + after
 			tokenized = append(tokenized, TokenizedEntity{
 				Token:         token,
 				PIIType:       entity.Type,
@@ -112,7 +142,12 @@ func (t *Tokenizer) Detokenize(ctx context.Context, text, contextID string) (str
 
 	// Keep accepting lowercase variants of stored tokens.
 	replacements := make([]replacement, 0, len(values)*2)
+	hasGuards := strings.Contains(text, tokenOpen)
 	for token, value := range values {
+		if hasGuards {
+			replacements = append(replacements, replacement{guarded(token), value},
+				replacement{guarded(strings.ToLower(token)), value})
+		}
 		replacements = append(replacements, replacement{token, value})
 		lower := strings.ToLower(token)
 		if lower != token {
