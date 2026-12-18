@@ -16,6 +16,12 @@ import (
 
 var errGLiNERBatchUnsupported = errors.New("GLiNER batch endpoint is unavailable")
 
+type responseError int
+
+func (status responseError) Error() string {
+	return fmt.Sprintf("GLiNER returned HTTP %d", int(status))
+}
+
 type glinerRequest struct {
 	Text      string    `json:"text"`
 	Types     []PIIType `json:"types"`
@@ -116,7 +122,20 @@ func (d *Detector) DetectGLiNERBatch(ctx context.Context, texts []string) ([]Bat
 	return results, true
 }
 
-func (d *Detector) postGLiNER(ctx context.Context, path string, payload, result any) (callErr error) {
+func (d *Detector) postGLiNER(ctx context.Context, path string, payload, result any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode GLiNER request: %w", err)
+	}
+	if d.pool == nil {
+		return d.sendGLiNER(ctx, 0, d.glinerURL, path, body, result)
+	}
+	return d.pool.detect(ctx, func(index int, base string) error {
+		return d.sendGLiNER(ctx, index, base, path, body, result)
+	})
+}
+
+func (d *Detector) sendGLiNER(ctx context.Context, index int, base, path string, body []byte, result any) (callErr error) {
 	var status int
 	id := requestid.FromContext(ctx)
 	if id != "" {
@@ -128,20 +147,18 @@ func (d *Detector) postGLiNER(ctx context.Context, path string, payload, result 
 				outcome = "canceled"
 			case errors.Is(callErr, context.DeadlineExceeded):
 				outcome = "deadline_exceeded"
+			case errors.Is(callErr, ErrBusy):
+				outcome = "detector_busy"
 			case callErr != nil:
 				outcome = "error"
 			}
 			slog.InfoContext(ctx, "gliner_request",
-				"request_id", id, "route", path, "status", status,
+				"request_id", id, "route", path, "status", status, "detector", index+1,
 				"duration_ms", time.Since(startedAt).Milliseconds(), "outcome", outcome,
 			)
 		}()
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("encode GLiNER request: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.glinerURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build GLiNER request: %w", err)
 	}
@@ -170,7 +187,7 @@ func (d *Detector) postGLiNER(ctx context.Context, path string, payload, result 
 		return errGLiNERBatchUnsupported
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GLiNER returned HTTP %d", resp.StatusCode)
+		return responseError(resp.StatusCode)
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(result); err != nil {

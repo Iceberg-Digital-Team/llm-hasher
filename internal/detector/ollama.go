@@ -14,10 +14,14 @@ import (
 // ErrBusy indicates that the contextual detector has no request capacity.
 var ErrBusy = errors.New("contextual detector busy")
 
+// ErrQueueFull marks local saturation, distinct from a remote refusal.
+var ErrQueueFull = errors.New("detector queue wait expired")
+
 // Detector combines regex and contextual PII detection.
 type Detector struct {
 	ollamaURL      string
 	glinerURL      string
+	pool           *Pool
 	glinerAPIToken string
 	model          string
 	threshold      float64
@@ -31,6 +35,7 @@ type Detector struct {
 type Config struct {
 	OllamaBaseURL       string
 	GLiNERURL           string
+	Pool                *Pool
 	GLiNERAPIToken      string
 	Model               string
 	ConfidenceThreshold float64
@@ -69,6 +74,7 @@ func New(cfg Config) *Detector {
 		ollamaURL:      strings.TrimRight(cfg.OllamaBaseURL, "/"),
 		glinerURL:      strings.TrimRight(cfg.GLiNERURL, "/"),
 		glinerAPIToken: cfg.GLiNERAPIToken,
+		pool:           cfg.Pool,
 		model:          cfg.Model,
 		threshold:      cfg.ConfidenceThreshold,
 		chunkSize:      chunkSize,
@@ -273,6 +279,9 @@ func maskEntities(text string, entities []PIIEntity) string {
 
 // Ping checks that the selected contextual detector is ready.
 func (d *Detector) Ping(ctx context.Context) error {
+	if d.pool != nil {
+		return d.pool.ping(ctx, d.httpClient)
+	}
 	name, endpoint := "ollama", d.ollamaURL+"/api/tags"
 	if d.glinerURL != "" {
 		name, endpoint = "gliner", d.glinerURL+"/readyz"

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -73,7 +74,16 @@ func run() error {
 	if cfg.Detector == config.DetectorOllama {
 		opts = append(opts, hasher.WithOllama(cfg.Ollama.BaseURL, cfg.Ollama.Model))
 	} else {
-		opts = append(opts, hasher.WithGLiNER(cfg.GLiNERURL), hasher.WithGLiNERAPIToken(os.Getenv("GLINER_API_TOKEN")))
+		urls := []string{cfg.GLiNERURL}
+		if strings.TrimSpace(cfg.GLiNERExtraURLs) != "" {
+			urls = append(urls, strings.Split(cfg.GLiNERExtraURLs, ",")...)
+		}
+		if len(urls) > cfg.Server.TokenizeCapacity {
+			return fmt.Errorf("more detector endpoints than server.tokenize_capacity")
+		}
+		opts = append(opts, hasher.WithGLiNERPool(urls, cfg.GLiNERQueueTimeout), hasher.WithGLiNERAPIToken(os.Getenv("GLINER_API_TOKEN")))
+		logger.Info("tokenize capacity", "detectors", len(urls), "capacity", cfg.Server.TokenizeCapacity,
+			"queue_timeout", cfg.GLiNERQueueTimeout.String(), "timeout", cfg.Server.TokenizeTimeout.String())
 	}
 	if len(enabledTypes) > 0 {
 		opts = append(opts, hasher.WithEnabledTypes(enabledTypes...))
