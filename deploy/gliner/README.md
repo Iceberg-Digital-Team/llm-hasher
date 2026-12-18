@@ -92,7 +92,20 @@ starts at the existing 0.7 for comparison. Compare thresholds separately for eac
 
 The hasher's `/v1/tokenize/batch` groups contextual detection for up to 16 texts
 in one private `/detect/batch` call. DistilBERT batches windows across those texts
-and returns one result list per text in input order. The public hasher response
+and returns one result list per text in input order.
+
+A batch starting with Uzair's compact transcript keeps that first document
+in its own ONNX inference group. This preserves the same window boundaries
+and INT8 input as a standalone transcript. The other fields still share an
+inference group. The HTTP response keeps the original document order.
+Roll this change out to all detectors before switching Uzair to combined
+summary or purpose and risk batches. For a release that also corrects token
+boundaries, update the Go hasher first. The Go service keeps phone separators
+in the input and marks tokens touching adjacent text with `⟦…⟧`. The detector
+continues to return exact source spans in UTF-8 bytes. Keep delimiters out of
+the spans and avoid expanding a match into neighbouring words.
+
+The public hasher response
 and per-item vault transactions stay the same. With an older detector that
 returns HTTP 404 for the batch route, the hasher still uses individual `/detect`
 calls. Deploying the detector first allows both versions of the hasher to work.
