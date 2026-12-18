@@ -125,6 +125,15 @@ class DistilBertDetector:
                 timing.inference_ms = round((perf_counter() - started) * 1000, 2)
 
     def infer(self, texts, selected, threshold, ensure_client_connected):
+        # Uzair puts its compact transcript first, followed by prompt metadata.
+        # Mixing the last transcript windows with unrelated fields changes INT8
+        # predictions. Preserve the standalone transcript's exact ONNX batches.
+        if len(texts) > 1 and texts[0].startswith('[{"i":0,"speaker":'):
+            transcript = self._infer_group(texts[:1], selected, threshold, ensure_client_connected)
+            return transcript + self._infer_group(texts[1:], selected, threshold, ensure_client_connected)
+        return self._infer_group(texts, selected, threshold, ensure_client_connected)
+
+    def _infer_group(self, texts, selected, threshold, ensure_client_connected):
         predictions = [{} for _ in texts]
         windows = []
         for doc, text in enumerate(texts):
